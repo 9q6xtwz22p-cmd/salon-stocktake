@@ -1,0 +1,203 @@
+<!doctype html><html lang="ja"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>店販キャンペーン 発注</title>
+<style>
+:root{--bg:#fff;--ink:#111;--sub:#666;--line:#e3e3e3;--soft:#f4f4f4}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Helvetica Neue","Hiragino Sans","Noto Sans JP",sans-serif}
+.hd{background:#111;color:#fff;padding:18px 16px 14px}
+.hd .k{font-size:11px;letter-spacing:.24em;color:#aaa;font-weight:700}
+.hd h1{font-size:21px;margin:4px 0 0}
+.wrap{max-width:640px;margin:0 auto;padding:14px 16px 130px}
+label{display:block;font-weight:700;font-size:13px;margin:0 0 6px;color:var(--sub)}
+input,select{width:100%;font:inherit;padding:10px 12px;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+.seg{display:flex;border:1.5px solid #111;border-radius:10px;overflow:hidden}
+.seg button{flex:1;padding:10px 0;border:0;background:#fff;font:inherit;font-weight:700;cursor:pointer}
+.seg button[aria-pressed=true]{background:#111;color:#fff}
+.sum{display:grid;grid-template-columns:repeat(3,1fr);border:1.5px solid #111;border-radius:12px;margin:4px 0 18px}
+.sum div{padding:10px 12px;border-right:1px solid var(--line)}
+.sum div:last-child{border-right:0}
+.sum b{display:block;font-size:11px;letter-spacing:.12em;color:var(--sub)}
+.sum span{font-size:24px;font-weight:900}
+h2{font-size:12px;letter-spacing:.2em;margin:22px 0 8px;border-bottom:1.5px solid #111;padding-bottom:6px;display:flex}
+h2 em{font-style:normal;margin-left:auto;letter-spacing:0;font-size:13px;color:var(--sub)}
+.it{border-bottom:1px solid var(--line);padding:12px 0}
+.it .nm{font-weight:800;font-size:16px}
+.it .nums{display:flex;gap:12px;font-size:12.5px;color:var(--sub);margin-top:2px;flex-wrap:wrap}
+.it .nums b{color:var(--ink)}
+.it .line{display:flex;align-items:center;gap:10px;margin-top:8px}
+.it .left{flex:1;font-size:14px}
+.it .left.done{color:var(--sub)}
+.it .left b{font-size:18px}
+.step{display:flex;align-items:center;border:1.5px solid var(--line);border-radius:10px;overflow:hidden}
+.step button{width:42px;height:40px;border:0;background:var(--soft);font-size:20px;font-weight:700;cursor:pointer}
+.step input{width:56px;border:0;border-radius:0;text-align:center;font-weight:800;font-size:17px;padding:8px 0}
+.hist{font-size:14px}
+.hist div{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.hist .t{color:var(--sub);width:112px;flex:none;font-size:12.5px}
+.hist .q{margin-left:auto;font-weight:800;white-space:nowrap}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1.5px solid #111;padding:12px 16px;display:flex;gap:10px;align-items:center}
+.bar .s{flex:1;font-size:13px;color:var(--sub);line-height:1.4}
+.bar button{padding:14px 20px;border:0;border-radius:10px;background:#111;color:#fff;font:700 16px/1 inherit;cursor:pointer}
+.bar button:disabled{background:#bbb}
+.msg{border:1.5px solid #111;border-radius:10px;padding:10px 12px;font-size:14px;margin:12px 0}
+.note{font-size:12.5px;color:var(--sub);margin:8px 0}
+</style></head><body>
+<div class="hd"><div class="k">ORDER TRACKER</div><h1 id="title">店販キャンペーン 発注</h1></div>
+<div class="wrap" id="app"><p class="note">読み込み中…</p></div>
+<div class="bar" id="bar" hidden><div class="s" id="bars"></div><button id="send">発注を記録する</button></div>
+<script>
+/* キャンペーン中の店販の発注を記録して、「あといくつ発注が要るか」を見るページ。
+   保存先は棚卸しツールと同じ Apps Script（シート「発注目標」「発注」）。
+   **リポジトリにURLを書かない**（公開リポジトリなので）。設定は配ったリンクの #s= から。
+   目標個数と開始時の在庫は管理者がシートに入れる。ここでは発注だけを足していく。 */
+const P="tanaoroshi-";
+const lsGet=k=>{try{return localStorage.getItem(P+k)||""}catch(e){return ""}};
+const lsSet=(k,v)=>{try{localStorage.setItem(P+k,v)}catch(e){}};
+(function(){const m=location.hash.match(/^#s=([^&]+)/);if(!m)return;
+  try{const [u,k]=decodeURIComponent(escape(atob(m[1]))).split("\u0001");
+    if(u)lsSet("url",u);lsSet("key",k||"")}catch(e){}})();
+// **#s= はURLに残す**（消すと、履歴から開き直したときに設定が無くなる。棚卸しツールで起きた）
+
+const S={who:lsGet("who"),store:lsGet("order-store")||"MOND",camp:"",data:null,qty:{},memo:"",busy:false,msg:""};
+const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const url=()=>lsGet("url");
+
+/* ---- 通信 ----
+   **失敗したら間を空けて自動でやり直す。** Apps Scriptは遅いことがあり、2026-10には5回に1回ほど404を返した
+   （2026-12-01の実測は38回中38回成功・平均2.8秒）。店のWi-Fiが切れることもある。
+   書き込みには受付番号を付けるので、やり直しても二重には入らない（サーバー側で同じ番号を弾く）。 */
+const TIMEOUT=45000, TRIES=4;
+async function call(u,opt){
+  let last;
+  for(let i=0;i<TRIES;i++){
+    const a=new AbortController(), t=setTimeout(()=>a.abort(),TIMEOUT);
+    try{
+      const r=await fetch(u,Object.assign({signal:a.signal},opt||{}));
+      if(!r.ok)throw new Error("HTTP "+r.status);
+      const j=await r.json();
+      if(!j.ok&&j.error!=="busy")return j;          // 名前が空などは、やり直しても同じ
+      if(j.ok)return j;
+      throw new Error("混み合っています");
+    }catch(e){last=e}
+    finally{clearTimeout(t)}
+    if(i<TRIES-1){S.msg="つながりにくいので、もう一度ためしています…（"+(i+2)+"回目）";render();
+      await new Promise(r=>setTimeout(r,1500*(i+1)))}
+  }
+  throw last;
+}
+// 送り終わるまでの控え。ページを閉じても残るので、あとで同じ受付番号のまま送り直せる
+const PEND="order-pending";
+const getPend=()=>{try{return JSON.parse(lsGet(PEND)||"null")}catch(e){return null}};
+const setPend=v=>lsSet(PEND,v?JSON.stringify(v):"");
+const newId=()=>(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2));
+const saved=id=>(S.data?S.data.orders:[]).filter(o=>o.id===id).length;
+
+async function load(){
+  if(!url()){document.getElementById("app").innerHTML='<div class="msg">配られたリンクから開いてください。</div>';return}
+  try{
+    const q=new URLSearchParams({op:"order",who:S.who,store:S.store});
+    if(lsGet("key"))q.set("key",lsGet("key"));   // 空の key を付けると応答が返らない（棚卸しツールで踏んだ）
+    const j=await call(url()+"?"+q);
+    if(!j.ok)throw new Error(j.error||"読めませんでした");
+    S.data=j;
+    const p=getPend();
+    if(p&&saved(p.id)){setPend(null);S.msg="✓ 前回の発注は保存されていました（"+p.lines.length+"商品）";}
+    const camps=[...new Set(j.targets.map(t=>t.campaign))];
+    S.camp=S.camp&&camps.includes(S.camp)?S.camp:camps[camps.length-1]||"";
+  }catch(e){S.msg="読み込めませんでした。電波を確かめて、開き直してください。（"+e.message+"）"}
+  render();
+}
+
+function rows(){
+  if(!S.data)return [];
+  const ord={};
+  S.data.orders.filter(o=>o.campaign===S.camp&&o.store===S.store)
+    .forEach(o=>{ord[o.item]=(ord[o.item]||0)+o.qty});
+  return S.data.targets.filter(t=>t.campaign===S.camp&&t.store===S.store).map(t=>{
+    const need=Math.max(0,t.target-t.stock), done=ord[t.item]||0;
+    return {...t,need,done,left:need-done};
+  });
+}
+
+function render(){
+  const R=rows(), app=document.getElementById("app");
+  document.getElementById("title").textContent=(S.camp||"店販キャンペーン")+" 発注";
+  const need=R.reduce((a,r)=>a+r.need,0), done=R.reduce((a,r)=>a+r.done,0);
+  const left=R.reduce((a,r)=>a+Math.max(0,r.left),0);
+  const hist=(S.data?S.data.orders:[]).filter(o=>o.campaign===S.camp&&o.store===S.store).slice().reverse().slice(0,30);
+  const stores=[...new Set((S.data?S.data.targets:[]).filter(t=>t.campaign===S.camp).map(t=>t.store))];
+  app.innerHTML=`
+  ${S.msg?`<div class="msg">${esc(S.msg)}</div>`:""}
+  ${getPend()&&!S.busy?`<div class="msg"><b>まだ保存できていない発注があります</b>（${esc(getPend().store)}・${getPend().lines.map(l=>esc(l.item)+" "+l.qty).join("、")}）<br>
+    <button id="resend" style="margin-top:8px;padding:10px 14px;border:0;border-radius:8px;background:#111;color:#fff;font:700 14px inherit">もう一度送る</button>
+    <button id="drop" style="margin-top:8px;padding:10px 14px;border:1.5px solid #111;border-radius:8px;background:#fff;font:700 14px inherit">取り消す</button></div>`:""}
+  <div class="row2">
+    <div><label>お名前</label><input id="who" value="${esc(S.who)}" placeholder="例：市原"></div>
+    <div><label>お店</label><div class="seg">${(stores.length?stores:["MOND","OMA"]).map(s=>
+      `<button data-st="${esc(s)}" aria-pressed="${s===S.store}">${esc(s)}</button>`).join("")}</div></div>
+  </div>
+  <div class="sum">
+    <div><b>発注が要る数</b><span>${need}</span></div>
+    <div><b>発注した数</b><span>${done}</span></div>
+    <div><b>あと</b><span>${left}</span></div>
+  </div>
+  <p class="note">発注が要る数＝目標個数−開始時の在庫。発注したら、下で個数を入れて「発注を記録する」。</p>
+  <h2>PRODUCTS<em>商品ごと</em></h2>
+  ${R.length?R.map((r,i)=>`<div class="it">
+    <div class="nm">${esc(r.item)}</div>
+    <div class="nums"><span>目標 <b>${r.target}</b></span><span>開始時の在庫 <b>${r.stock}</b></span>
+      <span>要る <b>${r.need}</b></span><span>発注済み <b>${r.done}</b></span></div>
+    <div class="line"><div class="left ${r.left<=0?"done":""}">${r.left>0?`あと <b>${r.left}</b> 個`:(r.need?"発注済み ✓":"発注は不要")}</div>
+      <div class="step"><button data-i="${i}" data-d="-1">−</button>
+        <input inputmode="numeric" data-q="${i}" value="${S.qty[r.item]||""}" placeholder="0">
+        <button data-i="${i}" data-d="1">＋</button></div></div>
+  </div>`).join(""):'<p class="note">このお店の目標がまだ入っていません。</p>'}
+  <label style="margin-top:16px">メモ（任意）</label><input id="memo" value="${esc(S.memo)}" placeholder="例：12/5 ディーラーに電話で発注">
+  <p class="note">間違えて記録したときは、同じ商品をマイナスの個数（−ボタン）で記録すると打ち消せます。</p>
+  <h2>HISTORY<em>記録した発注</em></h2>
+  <div class="hist">${hist.length?hist.map(o=>`<div><span class="t">${esc(o.at)}</span><span>${esc(o.item)}<br><small style="color:#888">${esc(o.who)}${o.memo?"・"+esc(o.memo):""}</small></span><span class="q">${o.qty>0?"+":""}${o.qty}</span></div>`).join(""):'<p class="note">まだありません。</p>'}</div>`;
+  const lines=Object.entries(S.qty).filter(([k,v])=>Number(v));
+  document.getElementById("bar").hidden=!R.length;
+  document.getElementById("bars").textContent=lines.length?`${lines.length}商品・${lines.reduce((a,[k,v])=>a+Number(v),0)}個を記録`:"個数を入れると記録できます";
+  document.getElementById("send").disabled=!lines.length||S.busy;
+
+  const rs=app.querySelector("#resend"); if(rs)rs.onclick=()=>send(getPend());
+  const dr=app.querySelector("#drop"); if(dr)dr.onclick=()=>{setPend(null);S.msg="送れていなかった発注を取り消しました";render()};
+  app.querySelector("#who").oninput=e=>{S.who=e.target.value};
+  app.querySelector("#memo").oninput=e=>{S.memo=e.target.value};
+  app.querySelectorAll("[data-st]").forEach(b=>b.onclick=()=>{S.store=b.dataset.st;lsSet("order-store",S.store);S.qty={};render()});
+  app.querySelectorAll("[data-d]").forEach(b=>b.onclick=()=>{const r=R[+b.dataset.i];
+    S.qty[r.item]=(Number(S.qty[r.item])||0)+Number(b.dataset.d);if(!S.qty[r.item])delete S.qty[r.item];render()});
+  app.querySelectorAll("[data-q]").forEach(inp=>inp.onchange=()=>{const r=R[+inp.dataset.q];
+    const v=parseInt(inp.value.replace(/[^\d-]/g,""),10);if(v)S.qty[r.item]=v;else delete S.qty[r.item];render()});
+}
+
+document.getElementById("send").onclick=()=>{
+  const who=S.who.trim();
+  if(!who){S.msg="お名前を入れてください。";render();return}
+  const lines=Object.entries(S.qty).filter(([k,v])=>Number(v)).map(([item,qty])=>({item,qty:Number(qty)}));
+  send({id:newId(),who,store:S.store,campaign:S.camp,memo:S.memo,lines});
+};
+
+async function send(p){
+  if(!p)return;
+  setPend(p);                       // 先に控える。途中で閉じても「まだ保存できていない」と出せる
+  S.busy=true;S.msg="";render();
+  try{
+    // **Content-Type は text/plain。** application/json だとCORSの事前確認が走って弾かれる
+    const j=await call(url(),{method:"POST",headers:{"Content-Type":"text/plain"},
+      body:JSON.stringify(Object.assign({op:"order",key:lsGet("key")},p))});
+    if(!j.ok)throw new Error(j.error==="name"?"お名前が空です":"保存できませんでした");
+    lsSet("who",p.who);
+    // **「保存しました」と返っただけで信じない。** シートから読み直して、受付番号の行が入っているかを数える
+    await load();
+    if(saved(p.id)>=p.lines.length){setPend(null);S.qty={};S.memo="";
+      S.msg="✓ 保存を確認しました（"+j.at+"・"+p.lines.length+"商品）。下の履歴に出ています";}
+    else S.msg="保存を確認できませんでした。上の「もう一度送る」を押してください（二重にはなりません）";
+  }catch(e){S.msg="保存できませんでした（"+e.message+"）。電波のよいところで、上の「もう一度送る」を押してください。二重にはなりません"}
+  S.busy=false;render();
+}
+load();
+</script></body></html>
